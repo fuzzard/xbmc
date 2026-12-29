@@ -26,58 +26,81 @@ if(NOT TARGET ${APP_NAME_LC}::${CMAKE_FIND_PACKAGE_NAME})
     set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_VERSION ${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_VER})
 
     if(WIN32 OR WINDOWS_STORE)
-      set(patches "${CMAKE_SOURCE_DIR}/tools/depends/target/libass/01-win-CMakeLists.patch"
+      set(patches "${CMAKE_SOURCE_DIR}/tools/depends/target/libass/01-win-sharedlib_name.patch"
                   "${CMAKE_SOURCE_DIR}/tools/depends/target/libass/02-win-dwrite-fontload.patch"
                   "${CMAKE_SOURCE_DIR}/tools/depends/target/libass/03-win-dwrite-prevent-ass_set_fonts_dir.patch"
                   "${CMAKE_SOURCE_DIR}/tools/depends/target/libass/04-win-nullcheck-shared_hdc.patch")
 
       generate_patchcommand("${patches}")
       unset(patches)
-
-      set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_DEBUG_POSTFIX d)
     endif()
+
+    set(enable_asm disabled)
+
+    if(CPU STREQUAL "x86_64" OR CPU MATCHES "i.86")
+      find_package(NASM)
+      if(NASM_EXECUTABLE)
+        set(enable_asm enabled)
+        set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}_BINARIES "nasm" "NASM_EXECUTABLE")
+      endif()
+    elseif(SDK_TARGET_ARCH STREQUAL "x86" OR SDK_TARGET_ARCH MATCHES "x64")
+      # Windows processor checks
+      find_package(NASM)
+      if(NASM_EXECUTABLE)
+        set(enable_asm enabled)
+        set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}_BINARIES "nasm" "NASM_EXECUTABLE")
+      endif()
+    else()
+      # Apple clang builds asm fine. Add other platforms if desired.
+      if(APPLE)
+        set(enable_asm enabled)
+      endif()
+    endif()
+
+    find_package(Meson REQUIRED)
+    find_package(Ninja REQUIRED)
 
     if(WIN32 OR WINDOWS_STORE)
+      set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_libType shared)
+      set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_SHARED_LIB 1)
 
-      set(CMAKE_ARGS -DNATIVEPREFIX=${NATIVEPREFIX}
-                     -DARCH=${ARCH}
-                     ${LIBASS_ADDITIONAL_ARGS})
+      if(WINDOWS_STORE)
+        set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_EXE_LINKER_FLAGS "/APPCONTAINER windowsapp.lib")
+      endif()
+
+      create_module_dev_env()
     else()
-      find_program(AUTORECONF autoreconf REQUIRED)
-      if (CMAKE_HOST_SYSTEM_NAME MATCHES "(Free|Net|Open)BSD")
-        find_program(MAKE_EXECUTABLE gmake)
-      endif()
-      find_program(MAKE_EXECUTABLE make REQUIRED)
-
-      if(ARCH MATCHES "^x86_64" OR ARCH STREQUAL x86-osx)
-        find_package(NASM)
-        if(NASM_EXECUTABLE)
-          # libass configure hardcodes AS=nasm, which may not be in PATH at build time
-          set(ASM_MAKE_ARGS "AS=${NASM_EXECUTABLE}")
-        else()
-          set(DISABLE_ASM "--disable-asm")
-        endif()
-      elseif(NOT ARCH MATCHES "^aarch64")
-          set(DISABLE_ASM "--disable-asm")
-      endif()
-
-      set(CONFIGURE_COMMAND ${AUTORECONF} -vif
-                    COMMAND ./configure
-                              --prefix=${DEPENDS_PATH}
-                              --disable-shared
-                              --disable-libunibreak
-                              --enable-fontconfig
-                              ${DISABLE_ASM})
-
-      set(BUILD_COMMAND ${MAKE_EXECUTABLE} ${ASM_MAKE_ARGS})
-      set(INSTALL_COMMAND ${MAKE_EXECUTABLE} install)
-      set(BUILD_IN_SOURCE 1)
+      set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_libType static)
     endif()
+
+    # generate meson cross file for build target
+    generate_mesoncrossfile()
+
+    if(EXISTS ${DEPENDS_PATH}/share/${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}-cross-file.meson)
+      set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}_CROSS_FILE --cross-file=${DEPENDS_PATH}/share/${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}-cross-file.meson)
+    elseif(EXISTS ${DEPENDS_PATH}/share/cross-file.meson)
+      set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}_CROSS_FILE --cross-file=${DEPENDS_PATH}/share/cross-file.meson)
+    endif()
+
+    set(CONFIGURE_COMMAND ${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_dev_env}
+                          ${CMAKE_COMMAND} -E env --modify NINJA=set:${NINJA_EXECUTABLE}
+                          ${MESON_EXECUTABLE} setup ./build
+                          --buildtype=release
+                          --default-library=${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_libType}
+                          --prefix=${DEPENDS_PATH}
+                          --libdir=lib
+                          -Dasm=${enable_asm}
+                          ${${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}_CROSS_FILE})
+
+    set(BUILD_COMMAND ${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_dev_env}
+                      ${NINJA_EXECUTABLE} -C ./build)
+    set(INSTALL_COMMAND ${NINJA_EXECUTABLE} -C ./build install)
+    set(BUILD_IN_SOURCE 1)
 
     BUILD_DEP_TARGET()
 
     # Link libraries for target interface
-    set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_LINK_LIBRARIES ${APP_NAME_LC}::FriBidi ${APP_NAME_LC}::Iconv ${APP_NAME_LC}::HarfBuzz ${APP_NAME_LC}::FreeType)
+    set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_LINK_LIBRARIES LIBRARY::FriBidi LIBRARY::Iconv LIBRARY::HarfBuzz LIBRARY::FreeType)
 
     if(WIN32 OR WINDOWS_STORE)
       # Directwrite dependency
@@ -94,11 +117,31 @@ if(NOT TARGET ${APP_NAME_LC}::${CMAKE_FIND_PACKAGE_NAME})
     endif()
 
     # Add dependencies to build target
-    add_dependencies(${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_BUILD_NAME} ${APP_NAME_LC}::FriBidi
-                                                                        ${APP_NAME_LC}::Iconv
-                                                                        ${APP_NAME_LC}::HarfBuzz
-                                                                        ${APP_NAME_LC}::FreeType)
+    add_dependencies(${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_BUILD_NAME} LIBRARY::FriBidi
+                                                                        LIBRARY::Iconv
+                                                                        LIBRARY::HarfBuzz
+                                                                        LIBRARY::FreeType)
   endmacro()
+
+  # If there is a potential this library can be built internally
+  # Check its dependencies to allow forcing this lib to be built if one of its
+  # dependencies requires being rebuilt
+  if(ENABLE_INTERNAL_ASS)
+    # Dependency list of this find module for an INTERNAL build
+    # Add other libs when/if they can be built internally
+    set(${CMAKE_FIND_PACKAGE_NAME}_DEPLIST FriBidi)
+
+    check_dependency_build(${CMAKE_FIND_PACKAGE_NAME} "${${CMAKE_FIND_PACKAGE_NAME}_DEPLIST}")
+  endif()
+
+  # Meson uses pkgconfig, therefore we no longer need the windows cmake config.
+  # remove the cmake config, as otherwise our search order will constantly find the old
+  # cmake config rather than the new pkgconfig
+  if(WINDOWS OR WINDOWS_STORE)
+    if(EXISTS "${DEPENDS_PATH}/lib/cmake/libass")
+      file(REMOVE_RECURSE "${DEPENDS_PATH}/lib/cmake/libass")
+    endif()
+  endif()
 
   set(${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC libass)
 
@@ -109,7 +152,8 @@ if(NOT TARGET ${APP_NAME_LC}::${CMAKE_FIND_PACKAGE_NAME})
   SEARCH_EXISTING_PACKAGES()
 
   if(("${${${CMAKE_FIND_PACKAGE_NAME}_SEARCH_NAME}_VERSION}" VERSION_LESS ${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_VER} AND ENABLE_INTERNAL_ASS) OR
-    (((CORE_SYSTEM_NAME STREQUAL linux AND NOT "webos" IN_LIST CORE_PLATFORM_NAME_LC) OR CORE_SYSTEM_NAME STREQUAL freebsd) AND ENABLE_INTERNAL_ASS))
+    (((CORE_SYSTEM_NAME STREQUAL linux AND NOT "webos" IN_LIST CORE_PLATFORM_NAME_LC) OR CORE_SYSTEM_NAME STREQUAL freebsd) AND ENABLE_INTERNAL_ASS) OR
+     (DEFINED ${CMAKE_FIND_PACKAGE_NAME}_FORCE_BUILD))
     message(STATUS "Building ${${CMAKE_FIND_PACKAGE_NAME}_MODULE_LC}: \(version \"${${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_VER}\"\)")
     cmake_language(EVAL CODE "
       buildmacro${CMAKE_FIND_PACKAGE_NAME}()
