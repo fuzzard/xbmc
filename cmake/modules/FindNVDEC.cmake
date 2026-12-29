@@ -8,13 +8,15 @@
 #
 #   ${APP_NAME_LC}::NVDEC - interface target with HAVE_NVDEC
 
-if(NOT TARGET ${APP_NAME_LC}::NVDEC)
-  # The oldest version FFmpeg 9 accepts, older ones also lack AV1 used by the decoder.
-  set(FFNVCODEC_MIN_VERSION 11.1.5.3)
+if(NOT TARGET ${APP_NAME_LC}::${CMAKE_FIND_PACKAGE_NAME})
+
+  include(cmake/scripts/common/ModuleHelpers.cmake)
+
+  SETUP_FIND_SPECS()
 
   find_package(PkgConfig QUIET)
   if(PKG_CONFIG_FOUND)
-    pkg_check_modules(PC_FFNVCODEC ffnvcodec>=${FFNVCODEC_MIN_VERSION} QUIET)
+    pkg_check_modules(PC_FFNVCODEC ffnvcodec${PC_${CMAKE_FIND_PACKAGE_NAME}_FIND_SPEC} QUIET)
   endif()
 
   find_path(FFNVCODEC_INCLUDE_DIR NAMES ffnvcodec/dynlink_loader.h
@@ -25,13 +27,18 @@ if(NOT TARGET ${APP_NAME_LC}::NVDEC)
                                           VERSION_VAR PC_FFNVCODEC_VERSION)
 
   if(NVDEC_FOUND)
-    add_library(${APP_NAME_LC}::NVDEC INTERFACE IMPORTED GLOBAL)
-    set_target_properties(${APP_NAME_LC}::NVDEC PROPERTIES
-                          INTERFACE_INCLUDE_DIRECTORIES "${FFNVCODEC_INCLUDE_DIR}"
-                          INTERFACE_COMPILE_DEFINITIONS HAVE_NVDEC)
-    # The define is also needed by the windowing code that registers the decoder.
-    add_compile_definitions(HAVE_NVDEC)
-    include_directories(SYSTEM ${FFNVCODEC_INCLUDE_DIR})
+    add_library(${APP_NAME_LC}::${CMAKE_FIND_PACKAGE_NAME} INTERFACE IMPORTED GLOBAL)
+    set_target_properties(${APP_NAME_LC}::${CMAKE_FIND_PACKAGE_NAME} PROPERTIES
+                          INTERFACE_INCLUDE_DIRECTORIES "${FFNVCODEC_INCLUDE_DIR}")
+
+    set(${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_COMPILE_DEFINITIONS HAVE_NVDEC)
+
+    if(ENABLE_NVDEC_X11)
+      list(APPEND ${${CMAKE_FIND_PACKAGE_NAME}_MODULE}_COMPILE_DEFINITIONS HAVE_NVDEC_X11)
+    endif()
+
+    ADD_TARGET_COMPILE_DEFINITION()
+
   endif()
 
   mark_as_advanced(FFNVCODEC_INCLUDE_DIR)
